@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>たしざんますたー</title>
+  <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -334,6 +335,14 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="script.js" onerror="var s=document.createElement('script');s.src='app.js';document.head.appendChild(s);"></script>
+  <script>
+    // もし script.js がロード済みでも何も実行されていない場合に備え、app.js をフォールバックロード
+    if (!window.render) {
+      const shim = document.createElement('script');
+      shim.src = 'app.js';
+      document.head.appendChild(shim);
+    }
+  </script>
 </body>
 </html>
