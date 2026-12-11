@@ -4,7 +4,6 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>たしざんますたー</title>
-  <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -34,8 +33,9 @@
       <button class="overlay-item" data-target="#logs">Records</button>
       <button class="overlay-item" data-target="#wrong">Mistakes</button>
       <button class="overlay-item" data-target="#edit">Settings</button>
-    </div>
-  </nav>
+    <button class="overlay-item" data-href="https://cdpn.io/pen/debug/RNKpwyz?authentication_hash=GnMnbmpzWGWM">BOSS</button>
+   </div>
+      </nav>
 
   <!-- ===== ホーム画面（プール背景つき） ===== -->
   <div id="home-shell" class="app-shell">
@@ -241,17 +241,18 @@
               <option value="strong">STRONG(Min-Max random)</option>
             </select>
           </label>
-          <label>基準レベル：
+          <label>MAXレベル選択：
             <select id="l13-base"></select>
+          </label>
+           <label>STRONG最小：
+            <select id="strong-min"></select>
           </label>
           <label>開始回：
             <select id="start-from"></select>
           </label>
 
           <!-- ★ v06: STRONGの最小Lv -->
-          <label>STRONG最小：
-            <select id="strong-min"></select>
-          </label>
+         
 
           <button id="reset-count" class="btn">回数を1回目に戻す</button>
         </div>
@@ -334,15 +335,19 @@
       </div>
     </div>
   </div>
-
-  <script src="script.js" onerror="var s=document.createElement('script');s.src='app.js';document.head.appendChild(s);"></script>
-  <script>
-    // もし script.js がロード済みでも何も実行されていない場合に備え、app.js をフォールバックロード
-    if (!window.render) {
-      const shim = document.createElement('script');
-      shim.src = 'app.js';
-      document.head.appendChild(shim);
-    }
-  </script>
+<!-- ▼ 復習完了ポップアップ -->
+<div class="review-overlay" id="reviewOverlay" aria-hidden="true">
+  <div class="review-content">
+    <div class="review-image-wrap" id="reviewImageWrap">
+      <img
+        src="https://i.postimg.cc/FKT4Vk9M/3061EC63-7D2D-4D0A-B129-EB1E2288C7D7.png"
+        alt="復習完了"
+        class="review-image"
+      >
+      <button class="review-ok-btn" id="reviewOkBtn">OK</button>
+    </div>
+  </div>
+</div>
+  <script src="app.js"></script>
 </body>
 </html>

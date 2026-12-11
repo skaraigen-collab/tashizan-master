@@ -1,10 +1,3 @@
-/* =========================
-   v07 JS（v06ベース）
-   変更点：
-   1) 10円ゲット演出ブロックを render()/buildGrid() より上へ移動（設計順序を正す）
-   2) let qToken の二重宣言を解消（SyntaxErrorで全ボタン無効化してた原因）
-========================= */
-
 /* ===== 設定 ===== */
 const MAX_LEVEL = 13;
 const STAR_THRESH = { three: 2.7, two: 3.3, one: 3.8 };
@@ -940,6 +933,86 @@ function closeYenReward(){
   overlay.classList.remove('open');
   overlay.setAttribute('aria-hidden','true');
 }
+/* ===== 復習完了（花火）オーバーレイ（グローバル） ===== */
+let reviewFireworkTimer = null;
+
+function spawnReviewFirework(){
+  const reviewOverlay = document.getElementById('reviewOverlay');
+  if(!reviewOverlay) return;
+
+  const fw = document.createElement('div');
+  fw.className = 'review-firework';
+
+  const x = 10 + Math.random() * 80;  // 10〜90%
+  const y = 5  + Math.random() * 55;  // 5〜60%
+  fw.style.left = x + '%';
+  fw.style.top  = y + '%';
+
+  const core = document.createElement('div');
+  core.className = 'review-firework-core';
+  fw.appendChild(core);
+
+  const particles = 18;
+  const baseHue = Math.floor(260 + Math.random()*80); // 青〜ピンク系
+  const sizeClass = Math.random() < 0.5 ? 'small' : 'big';
+
+  for(let i=0;i<particles;i++){
+    const p = document.createElement('div');
+    p.className = 'review-firework-particle ' + sizeClass;
+
+    const angle = (360 / particles) * i;
+    const hue = (baseHue + i*4) % 360;
+
+    p.style.transform = 'rotate(' + angle + 'deg)';
+    p.style.background = 'linear-gradient(to bottom, ' +
+      'rgba(255,255,255,1) 0%, ' +
+      'hsla(' + hue + ',100%,80%,1) 40%, ' +
+      'hsla(' + hue + ',100%,50%,0) 100%)';
+
+    fw.appendChild(p);
+  }
+
+  reviewOverlay.appendChild(fw);
+
+  // ★ 要素自体には animation が無いので、確実に片付ける
+  setTimeout(()=>{ fw.remove(); }, 1100);
+}
+
+function startReviewFireworks(){
+  if(reviewFireworkTimer) return;
+  for(let i=0;i<10;i++){
+    setTimeout(spawnReviewFirework, i * 120);
+  }
+  reviewFireworkTimer = setInterval(spawnReviewFirework, 550);
+}
+
+function stopReviewFireworks(){
+  if(reviewFireworkTimer){
+    clearInterval(reviewFireworkTimer);
+    reviewFireworkTimer = null;
+  }
+  const overlay = document.getElementById('reviewOverlay');
+  if(overlay){
+    overlay.querySelectorAll('.review-firework').forEach(el=>el.remove());
+  }
+}
+
+function openReviewComplete(){
+  const overlay = document.getElementById('reviewOverlay');
+  if(!overlay) return;
+  overlay.classList.add('open');
+  overlay.setAttribute('aria-hidden','false');
+  startReviewFireworks();
+}
+
+function closeReviewComplete(){
+  const overlay = document.getElementById('reviewOverlay');
+  if(!overlay) return;
+  stopReviewFireworks();
+  overlay.classList.remove('open');
+  overlay.setAttribute('aria-hidden','true');
+}
+
 
 async function startFlow(kind){ // 'normal' | 'challenge'
   const now=Date.now();
@@ -947,6 +1020,8 @@ async function startFlow(kind){ // 'normal' | 'challenge'
   state.starting=true;
   state.startGuardUntil=now+800;
 
+ 
+  
   // ★ CLEARオーバーレイが出ていたら閉じてからスタート
   const overlay = document.getElementById('clearOverlay');
   if (overlay) overlay.style.display = 'none';
@@ -1252,6 +1327,38 @@ function setStarCount(count){
     svg.classList.toggle('empty', !isFilled);
   });
 }
+/* ===== 復習完了（1周目完了）判定 ===== */
+function shouldShowReviewComplete(meta){
+  if(!meta || !meta.isChallenge) return false;
+
+  // 今日のチャレンジ：問題Lvが1をクリアしたら（次が2周目に入る前）
+  if(meta.mode === 'normal'){
+    return (meta.problemLv === 1);
+  }
+
+  // SUPER：Max(=baseLv) をクリアしたら（次が1に戻る前）
+  if(meta.mode === 'super'){
+    return (meta.problemLv === meta.baseLv);
+  }
+
+  // STRONG：苦手対策モードが終わったら（=1セッション終了時）
+  if(meta.mode === 'strong'){
+    return true;
+  }
+
+  // SPECIAL：設定したレベルを全部やり切ったら（次が先頭に戻る前）
+  if(meta.mode === 'special'){
+    const baseLv = clamp(meta.baseLv || state.l13Base || 12, 1, 12);
+    const plan = (state.specialPlan || []).filter(p=>p && p.lv);
+    const active = plan.length ? plan : [{lv:baseLv, mask:'dots'}];
+    const len = active.length || 1;
+    if(len <= 1) return false;   // ★ 1件だけなら毎回出るのを抑止
+    const idx = (meta.stage || 0) % len;
+    return (idx === len - 1);
+  }
+
+  return false;
+}
 
 /* 次の問題 */
 async function nextQuestion(){
@@ -1267,7 +1374,7 @@ async function nextQuestion(){
     showPerformance(avg);
 
     const meta = state.sessionMeta || {};
-
+const shouldShowReview = shouldShowReviewComplete(meta);
     // 10回ボーナス判定（モード別）
     const bonusVoice = async()=>{
       openYenReward();
@@ -1330,7 +1437,9 @@ async function nextQuestion(){
 
     }else if(meta.isChallenge){
       // きょうのチャレンジ
-      const ord = incTodayCount();
+      const ord = incTodayCount(); // 実施回数(1,2,3...)
+const uiOrd = ord + (getStartFrom() - 1); // 表示回数(startFrom込み)
+
       const d   = new Date();
       const starsTxt=document.getElementById('star-line').textContent;
       const stars=(starsTxt.match(/★/g)||[]).length;
@@ -1347,7 +1456,7 @@ async function nextQuestion(){
       });
 
       const att = meta.attempt||0;
-      const isBonus = (ord % 10 === 0);
+      const isBonus = (uiOrd % 10 === 0);
 
       (async()=>{
         try{ speechSynthesis.cancel(); }catch{}
@@ -1373,7 +1482,8 @@ async function nextQuestion(){
       setStage(nextStage);
     }
 
-    state.inGame=false;
+      if(shouldShowReview) openReviewComplete(); // ★ 復習完了（花火版）
+  state.inGame=false;
     navigate('#finish');
     return;
   }
@@ -1516,7 +1626,7 @@ function showPerformance(avg){
     if(meta.mode === 'super') roundTxt = `${(meta.stage||0)+1}かいめ`;
     else if(meta.mode === 'special') roundTxt = `${(meta.stage||0)+1}かいめ`;
     else if(meta.mode === 'strong') roundTxt = `${getStrongRuns()+1}かいめ`;
-    else if(meta.isChallenge) roundTxt = `${peekTodayCount()+1}かいめ`;
+    else if(meta.isChallenge) roundTxt = `${peekTodayCount()+getStartFrom()}かいめ`;
     roundEl.textContent = roundTxt;
   }
 
@@ -1586,7 +1696,8 @@ function render(){
 
   // ★ v06: 10円ゲットも #finish 以外に移動したら閉じる
   if(page !== '#finish') closeYenReward();
-
+if(page !== '#finish') closeReviewComplete();
+  
   if(page !== '#quiz'){
     state.inGame = false;
     state.starting = false;
@@ -1627,12 +1738,17 @@ function renderHome(){
   const mode   = state.challengeMode || 'normal';
   const baseLv = state.l13Base;
 
+  // ★ 表示フォーマット統一：LvX / LEVEL X / ます：XX
+  const setHomeHeader = (lvText, levelText, masuText) => {
+    lvEl.textContent = lvText;                 // 1行目 LvX
+    nextEl.innerHTML = `LEVEL ${levelText}<br>ます：${masuText}`; // 右寄せはCSS(card-next)で
+  };
+  
   if(mode === 'super'){
     const stage = getSuperStage();
     const step  = baseLv>0 ? (stage % baseLv)+1 : 1;
-    lvEl.textContent    = 'SUPER';
-    nextEl.innerHTML    = `LEVEL ${step}<br>マス：なし`;
-    countEl.textContent = `${stage+1}かいめ`;
+ setHomeHeader('LvSUPER', `${step}`, 'なし');
+  countEl.textContent = `${stage+1}かいめ`;
     return;
   }
 
@@ -1644,17 +1760,14 @@ function renderHome(){
     const conf = active[idx] || {lv:baseLv, mask:'dots'};
     const lv = conf.lv || baseLv;
     const maskLabel = conf.mask === 'none' ? 'なし' : 'あり';
-    lvEl.textContent    = 'SPECIAL';
-    nextEl.innerHTML    = `LEVEL ${lv}<br>マス：${maskLabel}`;
-    countEl.textContent = `${stage+1}かいめ`;
-    return;
+setHomeHeader('LvSPECIAL', `${lv}`, maskLabel);
+ countEl.textContent = `${stage+1}かいめ`;    return;
   }
 
   if(mode === 'strong'){
     const minLv = clamp(state.strongMin||1,1,baseLv);
-    lvEl.textContent    = 'STRONG';
-    nextEl.innerHTML    = `LEVEL ${minLv}〜${baseLv}<br>マス：なし（にがて優先）`;
-    countEl.textContent = `${getStrongRuns()+1}かいめ`;
+  setHomeHeader('LvSTRONG', `${minLv}〜${baseLv}`, 'なし（にがて優先）');
+ countEl.textContent = `${getStrongRuns()+1}かいめ`;
     return;
   }
 
@@ -1678,9 +1791,7 @@ function renderHome(){
   }
   const maskLabel = modeLabelForLog(showMode, null);
 
-  lvEl.textContent    = baseLv;
-  nextEl.innerHTML    = `LEVEL ${problemLv}<br>マス：${maskLabel}`;
-  countEl.textContent = `${n}かいめ`;
+ setHomeHeader(`Lv${baseLv}`, `${problemLv}`, maskLabel);  countEl.textContent = `${n}かいめ`;
 }
 
 /* レベル別 */
@@ -2112,9 +2223,7 @@ document.getElementById('copy-logs')?.addEventListener(
 document.getElementById('book-tashizan')?.addEventListener(
   'click',
   () => {
-    state.selLevel = 1;
-    saveSelLevel();
-    location.hash = '#levels';
+    location.href = 'https://cdpn.io/pen/debug/myEyPLp?authentication_hash=LDkmdmDvEayA#home';
   },
   { passive: true }
 );
@@ -2157,6 +2266,19 @@ document.getElementById('yenReward')?.addEventListener(
   },
   { passive:true }
 );
+/* 復習完了 OK / 背景タップで閉じる */
+document.getElementById('reviewOkBtn')?.addEventListener(
+  'click',
+  () => closeReviewComplete(),
+  { passive:true }
+);
+document.getElementById('reviewOverlay')?.addEventListener(
+  'click',
+  (e) => {
+    if (e.target && e.target.id === 'reviewOverlay') closeReviewComplete();
+  },
+  { passive:true }
+);
 
 /* ハンバーガーメニュー */
 const hamburgerBtn = document.querySelector('.hamburger-btn');
@@ -2171,20 +2293,30 @@ if (hamburgerBtn && navMenu) {
     },
     { passive: true }
   );
-  navMenu.querySelectorAll('.overlay-item').forEach((btn) => {
-    btn.addEventListener(
-      'click',
-      () => {
-        const target = btn.dataset.target;
-        if (target) {
-          location.hash = target;
-        }
-        navMenu.classList.remove('open');
-        navMenu.setAttribute('aria-hidden', 'true');
-      },
-      { passive: true }
-    );
-  });
+ navMenu.querySelectorAll('.overlay-item').forEach((btn) => {
+  btn.addEventListener(
+    'click',
+    () => {
+      const href = btn.dataset.href;
+      const target = btn.dataset.target;
+
+      // ★ 外部ページ（BOSS）を優先
+      if (href) {
+        location.href = href;
+        return;
+      }
+
+      // 既存：ページ内遷移
+      if (target) {
+        location.hash = target;
+      }
+
+      navMenu.classList.remove('open');
+      navMenu.setAttribute('aria-hidden', 'true');
+    },
+    { passive: true }
+  );
+});
   navMenu.addEventListener(
     'click',
     (e) => {
