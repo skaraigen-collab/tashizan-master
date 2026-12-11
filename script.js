@@ -29,6 +29,140 @@ const KEY_STRONG_STATE = 'mz_strong_state_v1';
 const KEY_STRONG_MIN   = 'mz_strong_min_v1';    // ★ v06: STRONG最小Lv
 const KEY_STRONG_RUNS  = 'mz_strong_runs_v1';   // ★ v06: STRONG回数(10回ボーナス用)
 
+
+/* ===== Private account storage and revision-checked sync ===== */
+const SYNC_KEYS=[KEY_LEVEL,KEY_ORIENT,KEY_WRONG,KEY_L13_BASE,KEY_L13_TODAY,KEY_L13_STAGE,KEY_STARTFROM,KEY_LOGS,KEY_LEVEL_DOTS,KEY_CH_MODE,KEY_SUPER_STAGE,KEY_SPECIAL_PLAN,KEY_SPECIAL_STAGE,KEY_STRONG_STATE,KEY_STRONG_MIN,KEY_STRONG_RUNS,...Array.from({length:MAX_LEVEL},(_,i)=>KEY_LIST_PREFIX+(i+1))];
+const SYNC_KEY_SET=new Set(SYNC_KEYS);
+const SYNC_PREFIX='tashizan-master:cloud:';
+const syncConfig={apiKey:"AIzaSyClX1vzLw0IwXLQdPqXutwUf2LRWK9khyU",authDomain:"learning-games-52903.firebaseapp.com",projectId:"learning-games-52903",storageBucket:"learning-games-52903.firebasestorage.app",messagingSenderId:"549307980261",appId:"1:549307980261:web:ce91736f108649539df70c"};
+let syncSDK=null,syncAuth=null,syncDB=null,syncAccount=null,syncReady=false,syncAction=false,syncTimer=0;
+const syncEl=id=>document.getElementById(id);
+function syncGuest(){const out={};for(const k of SYNC_KEYS){try{const v=localStorage.getItem(k);if(v!==null)out[k]=v;}catch(_){}}return out;}
+function syncClean(v){
+  if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Invalid learning data');
+  const out={};for(const k of SYNC_KEYS){if(Object.prototype.hasOwnProperty.call(v,k)){if(typeof v[k]!=='string')throw Error('Invalid learning value');out[k]=v[k];}}return out;
+}
+const syncCacheKey=uid=>SYNC_PREFIX+uid;
+function syncReadCache(uid){try{const x=JSON.parse(localStorage.getItem(syncCacheKey(uid))||'null');return x&&Number.isInteger(x.rev)&&x.rev>=0?{rev:x.rev,dirty:!!x.dirty,values:syncClean(x.values)}:null;}catch(_){return null;}}
+function syncPersist(a){try{localStorage.setItem(syncCacheKey(a.uid),JSON.stringify({rev:a.rev,dirty:a.dirty,values:a.values}));a.localError=false;return true;}catch(e){a.localError=true;console.warn(e);return false;}}
+function syncChanged(a){a.dirty=true;a.seq++;syncPersist(a);if(a.ready&&!a.conflict){clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncFlush(),300);}syncUI();}
+const learningStorage={
+ getItem(k){if(!SYNC_KEY_SET.has(k))throw Error('Unknown key');return syncAccount?(Object.prototype.hasOwnProperty.call(syncAccount.values,k)?syncAccount.values[k]:null):localStorage.getItem(k);},
+ setItem(k,v){if(!SYNC_KEY_SET.has(k))throw Error('Unknown key');v=String(v);const a=syncAccount;if(!a){localStorage.setItem(k,v);return;}if(!a.ready)throw Error('Cloud data not ready');if(a.values[k]!==v){a.values[k]=v;syncChanged(a);}},
+ removeItem(k){if(!SYNC_KEY_SET.has(k))throw Error('Unknown key');const a=syncAccount;if(!a){localStorage.removeItem(k);return;}if(!a.ready)throw Error('Cloud data not ready');if(Object.prototype.hasOwnProperty.call(a.values,k)){delete a.values[k];syncChanged(a);}}
+};
+function syncUI(){
+ const a=syncAccount;
+ const status=!syncReady?'接続確認中…':!a?(syncSDK?'未ログイン・この端末に保存':'クラウド接続不可・この端末に保存'):a.conflict?'別端末と記録が異なります。バックアップ後、クラウドの記録を読み込んでください。':a.loading?'クラウドの記録を確認中…':a.localError?'端末への保存に失敗しました。同期またはバックアップを確認してください。':a.error?'同期できませんでした。今すぐ同期を押してください。':!a.ready?'学習記録を読み込み中…':a.dirty||a.flushing?'クラウドに保存中…':'✓ クラウド同期済み';
+ syncEl('sync-status').textContent=status;
+ syncEl('sync-account').textContent=a?(a.email||'Googleアカウントでログイン中'):'同じGoogleアカウントで学習記録を引き継げます。';
+ syncEl('sync-login').hidden=!!a;syncEl('sync-login').disabled=!syncReady||!syncSDK||syncAction;
+ syncEl('sync-logout').hidden=!a;syncEl('sync-logout').disabled=syncAction||!!a?.flushing||!!a?.loading;
+ syncEl('sync-retry').hidden=!a;syncEl('sync-retry').disabled=syncAction||!!a?.loading||!!a?.flushing||!!a?.conflict;
+ syncEl('sync-recover').hidden=!a?.conflict;syncEl('sync-recover').disabled=syncAction||!!a?.flushing;
+ syncEl('sync-backup').disabled=!syncReady||syncAction||!!a?.loading;
+}
+function syncDoc(a){return syncSDK.doc(syncDB,'users',a.uid,'apps','tashizan-master');}
+function syncDecode(snap){const d=snap.data();if(!d||!Number.isInteger(d.rev)||d.rev<1||typeof d.payload!=='string')throw Error('Invalid cloud save');return {rev:d.rev,values:syncClean(JSON.parse(d.payload))};}
+function syncRefresh(renderNow=true){reloadLearningState();if(renderNow&&!state.inGame&&!state.starting)render();syncUI();}
+async function syncLoad(a,renderNow=true){
+ if(a!==syncAccount||a.loading||a.flushing)return false;
+ a.loading=true;a.error=false;syncUI();
+ try{
+  const snap=await syncSDK.getDocFromServer(syncDoc(a));
+  if(a!==syncAccount)return false;
+  if(snap.exists()){
+   const remote=syncDecode(snap);
+   if(a.dirty&&a.rev!==remote.rev){a.conflict=true;a.ready=true;syncRefresh(renderNow);return false;}
+   if(!a.dirty){a.values=remote.values;a.rev=remote.rev;}
+  }else if(a.rev!==0){a.conflict=true;a.ready=true;syncRefresh(renderNow);return false;}
+  else if(!a.dirty){
+   const guest=syncGuest();
+   if(!a.cached&&Object.keys(guest).length&&confirm('この端末のたしざんますたーの記録を引き継ぎますか？\nキャンセルすると新規記録で開始します。元の端末記録は残ります。'))a.values=guest;
+   a.dirty=true;a.seq++;
+  }
+  a.ready=true;a.cached=true;syncPersist(a);syncRefresh(renderNow);return true;
+ }catch(e){a.error=true;console.warn(e);return false;}finally{a.loading=false;if(a===syncAccount)syncUI();}
+}
+async function syncFlush(){
+ const a=syncAccount;if(!a)return true;if(a.flushing)return a.flushing;if(!a.ready||a.conflict)return false;if(!a.dirty)return !a.error;
+ clearTimeout(syncTimer);a.error=false;
+ a.flushing=(async()=>{
+  try{
+   while(a===syncAccount&&a.dirty&&!a.conflict){
+    const rev=a.rev,seq=a.seq,payload=JSON.stringify(a.values);
+    if(new TextEncoder().encode(payload).length>900000)throw Error('Record too large');
+    const next=await syncSDK.runTransaction(syncDB,async tx=>{
+     const ref=syncDoc(a),snap=await tx.get(ref);const actual=snap.exists()?syncDecode(snap).rev:0;
+     if(actual!==rev)throw Error('tashizan-sync-conflict');
+     tx.set(ref,{rev:rev+1,payload,updatedAt:syncSDK.serverTimestamp()});return rev+1;
+    });
+    if(a!==syncAccount)return false;
+    a.rev=next;a.dirty=a.seq!==seq;syncPersist(a);
+   }return !a.conflict;
+  }catch(e){if(e.message==='tashizan-sync-conflict')a.conflict=true;else a.error=true;syncPersist(a);console.warn(e);return false;}
+ })();
+ syncUI();try{return await a.flushing;}finally{a.flushing=null;if(a===syncAccount)syncUI();}
+}
+async function syncNow(renderNow=true){
+ const a=syncAccount;if(!a)return syncReady;if(a.conflict||a.loading)return false;
+ if(a.flushing)await a.flushing;
+ if(a!==syncAccount||a.conflict)return false;
+ if(!a.ready||!a.dirty){if(!await syncLoad(a,renderNow))return false;}
+ if(a!==syncAccount)return false;if(a.dirty&&!await syncFlush())return false;
+ return !a.error&&!a.conflict;
+}
+function syncCanStart(){if(!syncReady||syncAction||syncAccount?.loading||syncAccount?.conflict){alert('メニューの「ログイン・同期」で接続状況を確認してください。');return false;}return true;}
+function syncAbortQuiz(){if(state.inGame||state.starting||location.hash==='#quiz'){state.inGame=false;state.starting=false;state.current=null;state.sessionMeta=null;state.ttsToken++;try{speechSynthesis.cancel();}catch(_){}navigate('#home');}}
+async function syncAuthState(user){
+ if(syncReady&&user?.uid===syncAccount?.uid&&syncAccount){syncAction=false;syncUI();return;}
+ clearTimeout(syncTimer);syncAbortQuiz();
+ if(!user){syncAccount=null;syncReady=true;syncAction=false;syncRefresh();return;}
+ const cached=syncReadCache(user.uid);
+ const a={uid:user.uid,email:user.email,values:cached?.values||{},rev:cached?.rev||0,dirty:!!cached?.dirty,cached:!!cached,seq:0,ready:false,loading:false,error:false,localError:false,conflict:false,flushing:null};
+ syncAccount=a;syncReady=true;syncUI();
+ if(await syncLoad(a)&&a.dirty)await syncFlush();
+ if(a===syncAccount){syncAction=false;syncUI();}
+}
+function syncBackup(values){const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({app:'tashizan-master',version:1,values},null,2)],{type:'application/json'}));link.href=url;link.download='tashizan-master-backup.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+async function syncInit(){
+ syncUI();
+ syncEl('sync-login').onclick=async()=>{if(!syncReady||!syncSDK||syncAction||state.inGame||state.starting)return;syncAction=true;syncUI();try{await syncSDK.signInWithPopup(syncAuth,new syncSDK.GoogleAuthProvider());}catch(e){syncAction=false;syncUI();alert('Googleログインに失敗しました。Safariのポップアップ設定などをご確認ください。\n'+(e.code||''));}};
+ syncEl('sync-retry').onclick=async()=>{if(syncAction||state.inGame||state.starting)return;syncAction=true;syncUI();try{await syncNow();}finally{syncAction=false;syncUI();}};
+ syncEl('sync-logout').onclick=async()=>{if(!syncAccount||syncAction||state.inGame||state.starting)return;if(!confirm('ログアウトしますか？ 学習記録はクラウドに残ります。'))return;syncAction=true;syncUI();try{if(!await syncNow()){alert('記録の保護のため、同期後にログアウトしてください。');return;}await syncSDK.signOut(syncAuth);}catch(e){alert('ログアウトに失敗しました。');}finally{syncAction=false;syncUI();}};
+ syncEl('sync-backup').onclick=()=>syncBackup(syncAccount?syncAccount.values:syncGuest());
+ syncEl('sync-recover').onclick=async()=>{
+  const a=syncAccount;if(!a?.conflict||syncAction||state.inGame||state.starting)return;
+  if(!confirm('端末の未同期記録をバックアップし、クラウドの記録に合わせますか？ 自動統合はされません。'))return;
+  syncAction=true;syncUI();
+  try{
+   const snap=await syncSDK.getDocFromServer(syncDoc(a));if(a!==syncAccount)return;
+   const remote=snap.exists()?syncDecode(snap):{rev:0,values:{}};
+   localStorage.setItem(syncCacheKey(a.uid)+':conflict:'+Date.now(),JSON.stringify(a.values));syncBackup(a.values);
+   a.values=remote.values;a.rev=remote.rev;a.dirty=!snap.exists();a.conflict=false;a.ready=true;a.error=false;a.seq++;syncPersist(a);syncRefresh();if(a.dirty)await syncFlush();
+  }catch(e){console.warn(e);alert('記録の保護のため読み込みを中止しました。');}finally{syncAction=false;syncUI();}
+ };
+ try{
+  const root='https://www.gstatic.com/firebasejs/12.11.0/';
+  const [app,auth,db]=await Promise.all([import(root+'firebase-app.js'),import(root+'firebase-auth.js'),import(root+'firebase-firestore.js')]);
+  syncSDK={...auth,...db};const instance=app.initializeApp(syncConfig);
+  syncAuth=syncSDK.getAuth(instance);syncDB=syncSDK.getFirestore(instance);
+  syncSDK.onAuthStateChanged(syncAuth,user=>syncAuthState(user).catch(e=>{console.warn(e);syncAction=false;syncReady=true;syncUI();}),e=>{console.warn(e);syncReady=true;syncSDK=null;syncUI();});
+ }catch(e){console.warn(e);syncReady=true;syncSDK=null;syncUI();}
+}
+function syncForeground(){if(!syncAccount||state.inGame||state.starting||syncAction||syncAccount.conflict)return;if(['#home','#levels','#logs','#wrong','#sync',''].includes(location.hash))syncNow();}
+window.addEventListener('online',()=>{if(syncAccount?.dirty)syncFlush();else syncForeground();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncForeground();});
+function syncBlockMutation(e){
+ if(state.inGame)return;
+ if(syncReady&&!syncAction&&!syncAccount?.loading&&(!syncAccount||syncAccount.ready&&!syncAccount.conflict))return;
+ const target=e.target;if(target.closest('#page-sync,.hamburger-btn,#nav-menu'))return;
+ if(!target.closest('button,select,input,textarea,[onclick],#dots-pill'))return;
+ e.preventDefault();e.stopImmediatePropagation();alert('「ログイン・同期」で接続状況を確認してください。');
+ if(e.type==='change'&&!state.starting&&(!syncAccount||syncAccount.ready))syncRefresh();
+}
+document.addEventListener('click',syncBlockMutation,true);document.addEventListener('change',syncBlockMutation,true);
+
 /* ===== 状態 ===== */
 let state = {
   selLevel: 1,
@@ -198,46 +332,46 @@ function warmupTTSOnce(){
 /* ===== ストレージ ===== */
 function loadSelLevel(){
   try{
-    const raw=localStorage.getItem(KEY_LEVEL);
+    const raw=learningStorage.getItem(KEY_LEVEL);
     const n=raw?parseInt(raw,10):1;
     return (n>=1&&n<=MAX_LEVEL)?n:1;
   }catch{ return 1; }
 }
-function saveSelLevel(){ localStorage.setItem(KEY_LEVEL, String(state.selLevel)); }
+function saveSelLevel(){ learningStorage.setItem(KEY_LEVEL, String(state.selLevel)); }
 
 function keyForLevel(lv){ return KEY_LIST_PREFIX + String(lv); }
 function loadList(lv){
   try{
-    const raw=localStorage.getItem(keyForLevel(lv));
+    const raw=learningStorage.getItem(keyForLevel(lv));
     if(!raw) return DEFAULTS[lv].slice();
     const arr=JSON.parse(raw);
     return Array.isArray(arr)?arr:DEFAULTS[lv].slice();
   }catch{ return DEFAULTS[lv].slice(); }
 }
 function saveListLv(lv,arr){
-  localStorage.setItem(keyForLevel(lv), JSON.stringify(arr));
+  learningStorage.setItem(keyForLevel(lv), JSON.stringify(arr));
 }
 
 function loadWrong(){
   try{
-    const raw=localStorage.getItem(KEY_WRONG);
+    const raw=learningStorage.getItem(KEY_WRONG);
     const a=raw?JSON.parse(raw):[];
     return Array.isArray(a)?a:[];
   }catch{ return []; }
 }
-function saveWrong(){ localStorage.setItem(KEY_WRONG, JSON.stringify(state.wrong||[])); }
+function saveWrong(){ learningStorage.setItem(KEY_WRONG, JSON.stringify(state.wrong||[])); }
 
 function peekTodayCount(){
   const k=todayKey();
   let o=null;
-  try{ o=JSON.parse(localStorage.getItem(KEY_L13_TODAY)||'null') }catch{};
+  try{ o=JSON.parse(learningStorage.getItem(KEY_L13_TODAY)||'null') }catch{};
   if(!o||o.d!==k) return 0;
   return o.n;
 }
 function setTodayCount(n){
   const k=todayKey();
   const o={d:k,n:Math.max(0,n|0)};
-  localStorage.setItem(KEY_L13_TODAY, JSON.stringify(o));
+  learningStorage.setItem(KEY_L13_TODAY, JSON.stringify(o));
 }
 function incTodayCount(){
   const n = peekTodayCount()+1;
@@ -246,34 +380,34 @@ function incTodayCount(){
 }
 
 function getStartFrom(){
-  try{ return parseInt(localStorage.getItem(KEY_STARTFROM)||'1',10) || 1 }catch{ return 1; }
+  try{ return parseInt(learningStorage.getItem(KEY_STARTFROM)||'1',10) || 1 }catch{ return 1; }
 }
 function setStartFrom(n){
-  try{ localStorage.setItem(KEY_STARTFROM, String(n||1)); }catch{}
+  try{ learningStorage.setItem(KEY_STARTFROM, String(n||1)); }catch{}
 }
 function getStage(){
   try{
-    return parseInt(localStorage.getItem(KEY_L13_STAGE)||'0',10) || 0;
+    return parseInt(learningStorage.getItem(KEY_L13_STAGE)||'0',10) || 0;
   }catch{
     return 0;
   }
 }
 function setStage(n){
   try{
-    if(n && n>0) localStorage.setItem(KEY_L13_STAGE, String(n));
-    else localStorage.removeItem(KEY_L13_STAGE);
+    if(n && n>0) learningStorage.setItem(KEY_L13_STAGE, String(n));
+    else learningStorage.removeItem(KEY_L13_STAGE);
   }catch{}
 }
 
 function loadLogs(){
   try{
-    const raw=localStorage.getItem(KEY_LOGS);
+    const raw=learningStorage.getItem(KEY_LOGS);
     const a=raw?JSON.parse(raw):[];
     return Array.isArray(a)?a:[];
   }catch{ return []; }
 }
 function saveLogs(arr){
-  try{ localStorage.setItem(KEY_LOGS, JSON.stringify(arr||[])); }catch{}
+  try{ learningStorage.setItem(KEY_LOGS, JSON.stringify(arr||[])); }catch{}
 }
 function pushLog(entry){
   const arr=loadLogs();
@@ -285,46 +419,46 @@ function pushLog(entry){
 /* レベル別：マス表示 ON/OFF */
 function loadLevelDotsOn(){
   try{
-    const v = localStorage.getItem(KEY_LEVEL_DOTS);
+    const v = learningStorage.getItem(KEY_LEVEL_DOTS);
     if(v===null) return true;
     return v==='1';
   }catch{ return true; }
 }
 function saveLevelDotsOn(flag){
-  try{ localStorage.setItem(KEY_LEVEL_DOTS, flag?'1':'0'); }catch{}
+  try{ learningStorage.setItem(KEY_LEVEL_DOTS, flag?'1':'0'); }catch{}
 }
 
 /* チャレンジモード */
 function loadChallengeMode(){
   try{
-    const m = localStorage.getItem(KEY_CH_MODE);
+    const m = learningStorage.getItem(KEY_CH_MODE);
     return (m==='normal' || m==='super' || m==='special' || m==='strong') ? m : 'normal';
   }catch{
     return 'normal';
   }
 }
 function saveChallengeMode(m){
-  try{ localStorage.setItem(KEY_CH_MODE, m); }catch{}
+  try{ learningStorage.setItem(KEY_CH_MODE, m); }catch{}
 }
 
 /* SUPER 用ステージ */
 function getSuperStage(){
   try{
-    return parseInt(localStorage.getItem(KEY_SUPER_STAGE)||'0',10) || 0;
+    return parseInt(learningStorage.getItem(KEY_SUPER_STAGE)||'0',10) || 0;
   }catch{
     return 0;
   }
 }
 function setSuperStage(n){
   try{
-    localStorage.setItem(KEY_SUPER_STAGE, String(Math.max(0,n|0)));
+    learningStorage.setItem(KEY_SUPER_STAGE, String(Math.max(0,n|0)));
   }catch{}
 }
 
 /* SPECIAL 設定 */
 function loadSpecialPlan(){
   try{
-    const raw = localStorage.getItem(KEY_SPECIAL_PLAN);
+    const raw = learningStorage.getItem(KEY_SPECIAL_PLAN);
     const a = raw ? JSON.parse(raw) : [];
     return Array.isArray(a)? a : [];
   }catch{
@@ -333,26 +467,26 @@ function loadSpecialPlan(){
 }
 function saveSpecialPlan(plan){
   try{
-    localStorage.setItem(KEY_SPECIAL_PLAN, JSON.stringify(plan||[]));
+    learningStorage.setItem(KEY_SPECIAL_PLAN, JSON.stringify(plan||[]));
   }catch{}
 }
 function getSpecialStage(){
   try{
-    return parseInt(localStorage.getItem(KEY_SPECIAL_STAGE)||'0',10) || 0;
+    return parseInt(learningStorage.getItem(KEY_SPECIAL_STAGE)||'0',10) || 0;
   }catch{
     return 0;
   }
 }
 function setSpecialStage(n){
   try{
-    localStorage.setItem(KEY_SPECIAL_STAGE, String(Math.max(0,n|0)));
+    learningStorage.setItem(KEY_SPECIAL_STAGE, String(Math.max(0,n|0)));
   }catch{}
 }
 
 /* STRONG 状態（phase & 消化済み canonical key） */
 function loadStrongState(){
   try{
-    const raw = localStorage.getItem(KEY_STRONG_STATE);
+    const raw = learningStorage.getItem(KEY_STRONG_STATE);
     if(!raw) return { phase:0, done:{} };
     const obj = JSON.parse(raw);
     return {
@@ -365,29 +499,29 @@ function loadStrongState(){
 }
 function saveStrongState(st){
   try{
-    localStorage.setItem(KEY_STRONG_STATE, JSON.stringify(st||{phase:0,done:{}}));
+    learningStorage.setItem(KEY_STRONG_STATE, JSON.stringify(st||{phase:0,done:{}}));
   }catch{}
 }
 
 /* ★ v06: STRONG最小Lv */
 function loadStrongMin(){
   try{
-    const v = parseInt(localStorage.getItem(KEY_STRONG_MIN)||'1',10);
+    const v = parseInt(learningStorage.getItem(KEY_STRONG_MIN)||'1',10);
     return clamp(v||1,1,12);
   }catch{
     return 1;
   }
 }
 function saveStrongMin(n){
-  try{ localStorage.setItem(KEY_STRONG_MIN, String(clamp(n||1,1,12))); }catch{}
+  try{ learningStorage.setItem(KEY_STRONG_MIN, String(clamp(n||1,1,12))); }catch{}
 }
 
 /* ★ v06: STRONG回数 */
 function getStrongRuns(){
-  try{ return parseInt(localStorage.getItem(KEY_STRONG_RUNS)||'0',10) || 0; }catch{ return 0; }
+  try{ return parseInt(learningStorage.getItem(KEY_STRONG_RUNS)||'0',10) || 0; }catch{ return 0; }
 }
 function setStrongRuns(n){
-  try{ localStorage.setItem(KEY_STRONG_RUNS, String(Math.max(0,n|0))); }catch{}
+  try{ learningStorage.setItem(KEY_STRONG_RUNS, String(Math.max(0,n|0))); }catch{}
 }
 
 /* ===== デフォルト問題 ===== */
@@ -419,10 +553,10 @@ function sampleRandom100x10(){
   return all.slice(0,10);
 }
 function loadOrient(){
-  try{ return JSON.parse(localStorage.getItem(KEY_ORIENT)||'{}') }catch{ return {}; }
+  try{ return JSON.parse(learningStorage.getItem(KEY_ORIENT)||'{}') }catch{ return {}; }
 }
 function saveOrient(o){
-  localStorage.setItem(KEY_ORIENT, JSON.stringify(o||{}));
+  learningStorage.setItem(KEY_ORIENT, JSON.stringify(o||{}));
 }
 function isLv12Random(list){
   return Array.isArray(list) && list.length===1 && list[0]===LV12_RANDOM_MARK;
@@ -1017,8 +1151,16 @@ function closeReviewComplete(){
 async function startFlow(kind){ // 'normal' | 'challenge'
   const now=Date.now();
   if(state.starting || state.inGame || now < state.startGuardUntil) return;
+  if(!syncCanStart())return;
   state.starting=true;
   state.startGuardUntil=now+800;
+  const originalAccount=syncAccount;
+  if(syncAccount && !await syncNow(false)){
+    state.starting=false;alert('メニューの「ログイン・同期」で同期を確認してください。');return;
+  }
+  if(originalAccount!==syncAccount){state.starting=false;return;}
+  if(kind==='challenge'){state.selLevel=13;saveSelLevel();}
+  else if(state.selLevel===13){state.selLevel=1;saveSelLevel();}
 
  
   
@@ -1040,6 +1182,7 @@ async function startFlow(kind){ // 'normal' | 'challenge'
 
     navigate('#quiz');
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    if(originalAccount!==syncAccount || location.hash!=='#quiz'){state.starting=false;return;}
 
     buildGrid();
     resetGrid();
@@ -1362,6 +1505,7 @@ function shouldShowReviewComplete(meta){
 
 /* 次の問題 */
 async function nextQuestion(){
+  if(!state.inGame || location.hash!=='#quiz')return;
   resetGrid();
   state.justJudged=false;
   state.idx++;
@@ -1533,7 +1677,7 @@ const uiOrd = ord + (getStartFrom() - 1); // 表示回数(startFrom込み)
 
 /* 判定 */
 function judgeIfReady(isCorrect){
-  if(!state.current || state.justJudged) return;
+  if(!state.inGame || location.hash!=='#quiz' || !state.current || state.justJudged) return;
   state.justJudged = true;
 
   if(state.qStart){
@@ -1586,7 +1730,9 @@ function judgeIfReady(isCorrect){
       });
     }
 
+    const judgedAccount=syncAccount;
     setTimeout(()=>{
+      if(judgedAccount!==syncAccount || location.hash!=='#quiz')return;
       state.inGame=false;
       if(state.sessionMeta && state.sessionMeta.isChallenge){
         navigate('#home');
@@ -1715,7 +1861,7 @@ if(page !== '#finish') closeReviewComplete();
   if (logo) logo.classList.toggle('hidden', !isHome);
 
   if(!isHome){
-    ['levels','quiz','finish','wrong','edit','logs'].forEach(id=>{
+    ['levels','quiz','finish','wrong','edit','logs','sync'].forEach(id=>{
       const el = document.getElementById('page-'+id);
       if(el) el.classList.toggle('hidden', '#'+id !== page);
     });
@@ -1726,6 +1872,7 @@ if(page !== '#finish') closeReviewComplete();
   if(page === '#wrong')  renderWrong();
   if(page === '#edit')   renderEditor();
   if(page === '#logs')   renderLogs();
+  if(page === '#sync')   syncUI();
 }
 
 /* ホームの表示更新 */
@@ -1811,7 +1958,7 @@ function renderLevels(){
   // ★ v06: Lv13などが入っていたら、強制的にLv1へ
   if(!(state.selLevel>=1 && state.selLevel<=12)){
     state.selLevel = 1;
-    saveSelLevel();
+    if(!syncAccount||syncAccount.ready&&!syncAccount.conflict)saveSelLevel();
   }
 
   const grid=document.getElementById('level-grid');
@@ -1925,7 +2072,7 @@ function renderEditor(){
     }
     baseSel.onchange=()=>{
       state.l13Base=parseInt(baseSel.value,10);
-      localStorage.setItem(KEY_L13_BASE, String(state.l13Base));
+      learningStorage.setItem(KEY_L13_BASE, String(state.l13Base));
       renderHome();
     };
   }
@@ -2071,13 +2218,14 @@ function resetToDefault(){
 window.resetToDefault = resetToDefault;
 
 /* ===== 初期化 ===== */
+function reloadLearningState(){
 state.selLevel = loadSelLevel();
 for(let lv=1;lv<=MAX_LEVEL;lv++){
   state.lists[lv] = loadList(lv);
 }
 state.wrong = loadWrong();
 try{
-  const base=localStorage.getItem(KEY_L13_BASE);
+  const base=learningStorage.getItem(KEY_L13_BASE);
   state.l13Base = base? clamp(parseInt(base,10)||12,1,12):12;
 }catch{
   state.l13Base=12;
@@ -2086,7 +2234,9 @@ state.levelDotsOn = loadLevelDotsOn();
 state.challengeMode = loadChallengeMode();
 state.specialPlan = loadSpecialPlan();
 state.strongMin = loadStrongMin();
+}
 
+reloadLearningState();
 if(!location.hash) location.hash='#home';
 render();
 buildGrid();
@@ -2097,8 +2247,6 @@ buildGrid();
 document.getElementById('btn-start')?.addEventListener(
   'click',
   () => {
-    state.selLevel = 13;
-    saveSelLevel();
     warmupTTSOnce();
     startFlow('challenge');
   },
@@ -2219,15 +2367,6 @@ document.getElementById('copy-logs')?.addEventListener(
   { passive: true }
 );
 
-/* 本棚：赤い本タップでレベル別へ */
-document.getElementById('book-tashizan')?.addEventListener(
-  'click',
-  () => {
-    location.href = 'https://cdpn.io/pen/debug/myEyPLp?authentication_hash=LDkmdmDvEayA#home';
-  },
-  { passive: true }
-);
-
 /* SPECIAL 保存ボタン */
 document.getElementById('special-save')?.addEventListener(
   'click',
@@ -2297,16 +2436,7 @@ if (hamburgerBtn && navMenu) {
   btn.addEventListener(
     'click',
     () => {
-      const href = btn.dataset.href;
       const target = btn.dataset.target;
-
-      // ★ 外部ページ（BOSS）を優先
-      if (href) {
-        location.href = href;
-        return;
-      }
-
-      // 既存：ページ内遷移
       if (target) {
         location.hash = target;
       }
@@ -2328,3 +2458,5 @@ if (hamburgerBtn && navMenu) {
     { passive: true }
   );
 }
+
+syncInit();

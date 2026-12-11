@@ -33,7 +33,7 @@
       <button class="overlay-item" data-target="#logs">Records</button>
       <button class="overlay-item" data-target="#wrong">Mistakes</button>
       <button class="overlay-item" data-target="#edit">Settings</button>
-    <button class="overlay-item" data-href="https://cdpn.io/pen/debug/RNKpwyz?authentication_hash=GnMnbmpzWGWM">BOSS</button>
+      <button class="overlay-item" data-target="#sync">ログイン・同期</button>
    </div>
       </nav>
 
@@ -71,73 +71,6 @@
       </div>
     </main>
 
-    <!-- 本棚エリア -->
-    <section class="book-shelf-section">
-      <div class="book-shelf">
-        <!-- 5さい／100までのかず × みずなれ -->
-        <div class="book book--pink">
-          <div class="book-head">5さい</div>
-          <div class="book-body">
-            <div class="book-main">100までのかず</div>
-            <div class="book-sub">みずなれ</div>
-          </div>
-        </div>
-
-        <!-- 1ねん／たしざん・ひきざん × ばたあし（足し算アプリ入口） -->
-        <div class="book book--red" id="book-tashizan">
-          <div class="book-head">1ねん</div>
-          <div class="book-body">
-            <div class="book-main">たしざんひきざん</div>
-            <div class="book-sub">ばたあし</div>
-          </div>
-        </div>
-
-        <!-- 2ねん／おおきい たしひき × クロール -->
-        <div class="book book--orange">
-          <div class="book-head">2ねん</div>
-          <div class="book-body">
-            <div class="book-main">おおきい たしひき</div>
-            <div class="book-sub">クロール</div>
-          </div>
-        </div>
-
-        <!-- 3ねん／かけざん × せおよぎ -->
-        <div class="book book--yellow">
-          <div class="book-head">3ねん</div>
-          <div class="book-body">
-            <div class="book-main">かけざん</div>
-            <div class="book-sub">せおよぎ</div>
-          </div>
-        </div>
-
-        <!-- 4ねん／わりざん × ひらおよぎ -->
-        <div class="book book--blue">
-          <div class="book-head">4ねん</div>
-          <div class="book-body">
-            <div class="book-main">わりざん</div>
-            <div class="book-sub">ひらおよぎ</div>
-          </div>
-        </div>
-
-        <!-- 5ねん／ぶんすう × バタフライ -->
-        <div class="book book--green">
-          <div class="book-head">5ねん</div>
-          <div class="book-body">
-            <div class="book-main">ぶんすう</div>
-            <div class="book-sub">バタフライ</div>
-          </div>
-        </div>
-
-        <!-- 6ねん／しょうすう × せんしゅ -->
-        <div class="book book--navy">
-          <div class="book-head">6ねん</div>
-          <div class="book-body">
-            <div class="book-main">しょうすう</div>
-            <div class="book-sub">せんしゅ</div>
-          </div>
-        </div>
-      </div>
-    </section>
   </div><!-- /#home-shell -->
 
   <!-- ===== 計算アプリ部分（旧たしざんアプリ） ===== -->
@@ -279,6 +212,19 @@
             <button class="btn" id="special-save">SPECIAL設定を保存</button>
           </div>
         </div>
+      </section>
+      <section id="page-sync" class="card hidden">
+        <h2 class="page-title">ログイン・同期</h2>
+        <p id="sync-account"></p>
+        <p id="sync-status" role="status" aria-live="polite">接続確認中…</p>
+        <div class="sync-actions">
+          <button class="btn" id="sync-login">Googleでログイン</button>
+          <button class="btn" id="sync-retry" hidden>今すぐ同期</button>
+          <button class="btn" id="sync-recover" hidden>クラウドの記録を読み込む</button>
+          <button class="btn" id="sync-backup">記録をバックアップ</button>
+          <button class="btn" id="sync-logout" hidden>ログアウト</button>
+        </div>
+        <p class="sm muted">同じGoogleアカウントで別の端末から学習できます。同期済みを確認してから端末を切り替えてください。</p>
       </section>
     </div><!-- /#calc-main -->
   </div><!-- /#calc-shell -->

@@ -653,92 +653,6 @@ body.is-home{
   }
 }
 
-/* 本棚エリア */
-.book-shelf-section{
-  margin-top:40px;
-  padding:0 8px 32px;
-  overflow-x:auto;
-}
-.book-shelf{
-  display:flex;
-  justify-content:center;
-  align-items:flex-end;
-  gap:0;
-  padding-bottom:40px;
-  width:530px;
-  margin:0 auto;
-  position:relative;
-}
-.book-shelf::after{
-  content:"";
-  position:absolute;
-  left:0;
-  bottom:25px;
-  width:100%;
-  height:20px;
-  border-radius:8px;
-  background:linear-gradient(90deg,#b45309,#f97316);
-  border:4px solid #05243b;
-  box-shadow:0 6px 0 rgba(0,0,0,0.35);
-  z-index:0;
-}
-
-/* 本1冊 */
-.book{
-  flex:0 0 72px;
-  height:260px;
-  border-radius:10px;
-  border:4px solid #05243b;
-  display:flex;
-  flex-direction:column;
-  background:#f97373;
-  box-shadow:0 4px 0 rgba(0,0,0,0.25);
-  overflow:hidden;
-}
-.book-head{
-  height:13%;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  font-size:14px;
-  font-weight:800;
-  color:#fff7d6;
-  letter-spacing:0.06em;
-  border-bottom:2px solid #05243b;
-  border-top:2px solid #05243b;
-  margin-top:12px;
-}
-.book-body{
-  flex:1;
-  display:flex;
-  flex-direction:column;
-  justify-content:space-between;
-  padding:8px 6px 10px;
-}
-.book-main{
-  writing-mode:vertical-rl;
-  text-orientation:mixed;
-  font-weight:800;
-  font-size:18px;
-  letter-spacing:0.1em;
-  align-self:center;
-  text-align:center;
-}
-.book-sub{
-  margin-top:6px;
-  font-size:11px;
-  font-weight:600;
-}
-
-/* カラー */
-.book--pink  { background:#f9a8d4; }
-.book--red   { background:#f97373; }
-.book--orange{ background:#fb923c; }
-.book--yellow{ background:#facc15; }
-.book--blue  { background:#38bdf8; }
-.book--green { background:#22c55e; }
-.book--navy  { background:#0f172a; color:#fefce8; }
-
 /* ===== ハンバーガーメニュー ===== */
 .overlay-menu{
   position:fixed;
@@ -1150,3 +1064,9 @@ body.is-home{
   20%{ opacity:1; transform:scale(1); }
   100%{ opacity:0; transform:scale(1.6); }
 }
+/* ログイン・同期 */
+#page-sync [hidden]{display:none!important}
+#sync-account,#sync-status{overflow-wrap:anywhere;line-height:1.6}
+.sync-actions{display:flex;flex-direction:column;align-items:stretch;gap:12px;margin:18px 0}
+.sync-actions .btn{min-height:44px;white-space:normal}
+.sync-actions .btn:disabled{opacity:.5;cursor:default}
